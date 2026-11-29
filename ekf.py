@@ -1,15 +1,15 @@
-"""my planar EKF for the rover (no ROS needed for this file)
+"""our planar EKF for the rover (no ROS needed for this file)
 
 what this is: a filter that keeps a running best guess of where the rover is
 AND how unsure we are about that guess. two steps on repeat:
-    predict - move the guess forward in time using a motion model
-    update  - fix the guess using a sensor reading
+    predict: move the guess forward in time using a motion model
+    update: fix the guess using a sensor reading
 
 state x = [x, y, theta, v, omega]
-    x, y = position in the odom frame (m)
-    theta = heading (rad), always wrapped to [-pi, pi]
-    v = forward speed (m/s)
-    omega = how fast we're turning (rad/s)
+    x, y   position in the odom frame (m)
+    theta  heading (rad), always wrapped to [-pi, pi]
+    v      forward speed (m/s)
+    omega  how fast we're turning (rad/s)
 
 equations are from Ribeiro ch. 5 (predict w/ f and F, update w/ h and H)
 and the Joseph form covariance update from Lacey 11.21
@@ -18,7 +18,7 @@ and the Joseph form covariance update from Lacey 11.21
 import numpy as np
 
 STATE_DIM = 5
-# names for the 5 slots so i can write x[ITH] instead of x[2] (range(5) = 0..4)
+# names for the 5 slots so we can write x[ITH] instead of x[2] (range(5) = 0..4)
 IX, IY, ITH, IV, IW = range(5)
 
 
@@ -114,7 +114,7 @@ class PlanarEKF:
         # S = how big we expect that gap to be (our uncertainty + sensor noise)
         S = H @ self.P @ H.T + R
         # Kalman gain K = how much to trust the sensor vs our own guess.
-        # sensor noise small compared to our uncertainty -> K is big
+        # sensor noise small compared to our uncertainty, so K is big
         K = self.P @ H.T @ np.linalg.inv(S)
 
         # nudge the state by gain * innovation, then re-wrap the heading

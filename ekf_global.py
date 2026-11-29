@@ -1,9 +1,9 @@
-"""my global EKF prototype: fuses ABSOLUTE poses (SLAM, maybe GPS) in the map frame
+"""our global EKF prototype. fuses absolute poses (slam, and gps) in the map frame
 
 same filter core as the local one (PlanarEKF), plus two new things:
   * gating: throw out a measurement if its NIS is too big (SLAM jump / bad GPS fix)
-  * map->odom: the transform ekf_global should publish, built from
-    map->base_link and odom->base_link
+  * map to odom: the transform ekf_global should publish, built from
+    map_T_base and odom_T_base
 frames follow lesson 2: map_T_base = map_T_odom * odom_T_base
 """
 import numpy as np
@@ -15,7 +15,7 @@ GATE = {1: 6.63, 2: 9.21, 3: 11.34}
 MAX_REJECTS = 5   # if we reject this many in a row it's not an outlier, it's a real shift (loop closure)
 
 
-# ---------------- SE(2) helpers: a pose is (x, y, yaw) ----------------
+# SE(2) helpers. a pose is (x, y, yaw)
 def se2_mul(a, b):
     # compose two 2D poses: pose b is expressed in a's frame, result is b in a's parent frame
     # (rotate b's position by a's yaw, add a's position, add the yaws)
@@ -32,13 +32,13 @@ def se2_inv(a):
 
 
 def map_to_odom(map_T_base, odom_T_base):
-    """the map->odom transform. map_T_base = map_T_odom * odom_T_base, so
+    """the map to odom transform. map_T_base = map_T_odom * odom_T_base, so
     map_T_odom = map_T_base * inverse(odom_T_base). corrections go here, so
-    odom->base_link stays smooth (lesson 2)"""
+    odom to base_link stays smooth (lesson 2)"""
     return se2_mul(map_T_base, se2_inv(odom_T_base))
 
 
-# ---------------- gated update ----------------
+# gated update
 def preview_nis(ekf, z, H, R, angle_rows=()):
     # compute NIS for a measurement WITHOUT applying it, so we can decide to gate it
     z, H, R = np.atleast_1d(z), np.atleast_2d(H), np.atleast_2d(R)
@@ -67,8 +67,8 @@ class GlobalEKF:
             if self.rejects <= MAX_REJECTS:
                 self.log.append((kind, False, nis))
                 return False
-            # we keep disagreeing -> this is a real shift (loop closure), not an outlier.
-            # one update can't close a big gap (i tried, the next ones got rejected
+            # we keep disagreeing, so this is a real shift (loop closure), not an outlier.
+            # one update can't close a big gap (we tried, the next ones got rejected
             # again), so just re-initialize the pose from the measurement
             self._reset_pose(z, H, R)
             self.rejects = 0

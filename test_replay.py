@@ -54,3 +54,33 @@ def test_align_truth():
     tr = np.array([[0,5.,5.,np.pi/2],[1,5.,6.,np.pi/2]])
     t, xy = align_truth(tr, 0, 0, 0)
     assert np.allclose(xy[1], [1, 0])   # moved 1 m "forward" in own start frame
+
+
+# ---- ground truth is a MarkerArray, and stamps can be empty ----
+from types import SimpleNamespace as NS
+from replay_bag import truth_pose, to_sim_time, choose_marker
+
+
+def _marker(ns, x, y, yaw, sec=0, nsec=0):
+    q = (0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2))
+    return NS(ns=ns, header=NS(stamp=NS(sec=sec, nanosec=nsec)),
+              pose=NS(position=NS(x=x, y=y), orientation=NS(x=q[0], y=q[1], z=q[2], w=q[3])))
+
+
+def test_truth_from_marker_array():
+    # picks the marker that looks like the robot and reads its pose and stamp
+    msg = NS(markers=[_marker('wall', 9, 9, 0), _marker('robot_ghost', 1.5, -2.0, 0.7, 12, 500000000)])
+    stamp, x, y, yaw = truth_pose(msg)
+    assert np.isclose(stamp, 12.5) and np.isclose(x, 1.5) and np.isclose(y, -2.0)
+    assert np.isclose(yaw, 0.7)
+
+
+def test_empty_marker_array_is_skipped():
+    assert truth_pose(NS(markers=[])) is None
+
+
+def test_missing_stamp_uses_clock():
+    # no header stamp -> convert the bag's wall time to sim time using /clock
+    clock_t = np.array([1000.0, 1010.0]); clock_sim = np.array([0.0, 5.0])
+    assert np.isclose(to_sim_time(None, int(1004e9), clock_t, clock_sim), 2.0)
+    assert to_sim_time(3.3, int(1004e9), clock_t, clock_sim) == 3.3   # stamp wins
