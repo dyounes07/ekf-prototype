@@ -96,3 +96,13 @@ def test_late_messages_dropped():
     assert r.handle_odom(1.5, 0.2, 0, 0, 0.4, 0) is False
     assert r.handle_gps(1.2, 0, 0, 5.0) is False
     assert r.dropped == 2
+
+
+def test_std_from_pose_cov():
+    from global_glue import std_from_pose_cov
+    cov = [0.0] * 36
+    cov[0], cov[7] = 4.0, 4.0
+    assert abs(std_from_pose_cov(cov) - 2.0) < 1e-9
+    assert std_from_pose_cov([0.0] * 36) == 5.0          # no covariance so default
+    cov[0], cov[7] = 0.01, 0.01
+    assert std_from_pose_cov(cov) == 0.5                 # floor

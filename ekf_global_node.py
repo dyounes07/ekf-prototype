@@ -29,7 +29,7 @@ from sensor_msgs.msg import NavSatFix, NavSatStatus
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import Buffer, TransformListener, TransformBroadcaster
 
-from global_glue import GlobalRunner, latlon_to_map, std_from_cov
+from global_glue import GlobalRunner, latlon_to_map, std_from_cov, std_from_pose_cov
 from ros_glue import yaw_from_quat, quat_from_yaw, ros_covariances, IX, IY, ITH, IV, IW
 
 
@@ -39,6 +39,10 @@ class EkfGlobalNode(Node):
 
         self.declare_parameter('odom_topic', '/odometry/local')
         self.declare_parameter('gps_topic', '/gps/fix_cov')
+        # gps_mode fix: we turn lat/lon into map x, y ourselves (needs the datum)
+        # gps_mode odom: navsat_transform already did it, we read /odometry/gps
+        self.declare_parameter('gps_mode', 'fix')
+        self.declare_parameter('gps_odom_topic', '/odometry/gps')
         self.declare_parameter('output_topic', '/odometry/global_py')
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('odom_frame', 'odom')
@@ -81,7 +85,11 @@ class EkfGlobalNode(Node):
         self.tf_br = TransformBroadcaster(self) if self.publish_tf else None
 
         self.create_subscription(Odometry, g('odom_topic').value, self.on_odom, 10)
-        self.create_subscription(NavSatFix, g('gps_topic').value, self.on_gps, qos_profile_sensor_data)
+        self.gps_mode = g('gps_mode').value
+        if self.gps_mode == 'odom':
+            self.create_subscription(Odometry, g('gps_odom_topic').value, self.on_gps_odom, 10)
+        else:
+            self.create_subscription(NavSatFix, g('gps_topic').value, self.on_gps, qos_profile_sensor_data)
         self.pub = self.create_publisher(Odometry, g('output_topic').value, 10)
         self.create_timer(10.0, self.report)
         self.get_logger().info(f"ekf_global_py up. publish_tf={self.publish_tf}, "
@@ -127,13 +135,43 @@ class EkfGlobalNode(Node):
             return
         if self.zone is None:
             import utm
-            self.zone = utm.from_latlon(msg.latitude, msg.longitude)[2]   # stick to the first fix's zone
+            # the datum was made in some utm zone and we don't get told which. the first fix
+            # is almost always in the same one, but near a zone edge it can be the one next
+            # door, which would put us hundreds of km off. so try the neighbours too and
+            # keep the zone that lands the first fix closest to the map origin
+            z0 = utm.from_latlon(msg.latitude, msg.longitude)[2]
+            best = None
+            for z in {(z0 - 2) % 60 + 1, z0, z0 % 60 + 1}:
+                x, y = latlon_to_map(msg.latitude, msg.longitude, datum[0], datum[1], datum[2], z)
+                if best is None or math.hypot(x, y) < best[0]:
+                    best = (math.hypot(x, y), z)
+            self.zone = best[1]
+            self.get_logger().info(f"using utm zone {self.zone}")
         x, y = latlon_to_map(msg.latitude, msg.longitude, datum[0], datum[1], datum[2], self.zone)
         std = std_from_cov(msg.position_covariance,
                            self.get_parameter('gps_default_std').value,
                            self.get_parameter('gps_min_std').value)
         self.n_gps += 1
         if self.runner.handle_gps(self.stamp_to_sec(msg.header.stamp), x, y, std):
+            self.n_gps_used += 1
+
+    def on_gps_odom(self, msg):
+        # navsat_transform output. it's already x, y in its world frame so no datum
+        # needed. the frame has to be our map frame though, if it says odom then
+        # navsat_transform's world_frame is set wrong for us
+        if msg.header.frame_id != self.map_frame:
+            self.get_logger().warn(f"/odometry/gps is in frame '{msg.header.frame_id}', "
+                                   f"not '{self.map_frame}', skipping it",
+                                   throttle_duration_sec=5.0)
+            return
+        if self.runner.g is None:
+            return
+        std = std_from_pose_cov(msg.pose.covariance,
+                                self.get_parameter('gps_default_std').value,
+                                self.get_parameter('gps_min_std').value)
+        self.n_gps += 1
+        if self.runner.handle_gps(self.stamp_to_sec(msg.header.stamp),
+                                  msg.pose.pose.position.x, msg.pose.pose.position.y, std):
             self.n_gps_used += 1
 
     def on_odom(self, msg):

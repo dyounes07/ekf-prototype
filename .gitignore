@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.idea/
+.venv/
+replay_output.csv
+*_global.png

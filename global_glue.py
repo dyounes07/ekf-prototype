@@ -45,12 +45,38 @@ def latlon_to_map(lat, lon, e0, n0, yaw_enu, zone=None):
     return utm_to_map(e, n, e0, n0, yaw_enu)
 
 
+def pick_zone(lat, lon, e0, n0, yaw_enu):
+    """which utm zone the datum was made in. we aren't told, so try the fix's own
+    zone and the two next to it and keep the one that lands the fix closest to the
+    map origin. near a zone edge the fix can be in the next zone over, and using that
+    one would put us hundreds of km off"""
+    import utm
+    z0 = utm.from_latlon(lat, lon)[2]
+    best = None
+    for z in {(z0 - 2) % 60 + 1, z0, z0 % 60 + 1}:
+        x, y = latlon_to_map(lat, lon, e0, n0, yaw_enu, z)
+        d = float(np.hypot(x, y))
+        if best is None or d < best[0]:
+            best = (d, z)
+    return best[1]
+
+
 def std_from_cov(position_covariance, default_std=5.0, min_std=0.5):
     """gps std in meters from the covariance on a NavSatFix (3x3, row by row).
     if the covariance is missing or zero we use default_std. a zero covariance
     would mean trust gps completely, which is the jitter problem gps_cov_relay.py
     warns about, so there's a minimum too"""
     var = 0.5 * (position_covariance[0] + position_covariance[4])
+    if not np.isfinite(var) or var <= 0:
+        return default_std
+    return max(float(np.sqrt(var)), min_std)
+
+
+def std_from_pose_cov(pose_covariance, default_std=5.0, min_std=0.5):
+    """same as std_from_cov but for an Odometry message (what navsat_transform
+    publishes on /odometry/gps). the pose covariance is 6x6 row by row, so x is
+    index 0 and y is index 7. same zero covariance rule and same minimum"""
+    var = 0.5 * (pose_covariance[0] + pose_covariance[7])
     if not np.isfinite(var) or var <= 0:
         return default_std
     return max(float(np.sqrt(var)), min_std)
