@@ -85,7 +85,18 @@ def report(res, live=None):
         print('no gps in the window, nothing more to check')
         return
 
-    g_xy, g_t = res['gps_xy'], res['gps_t']
+    # one garbage fix can be thousands of km off and wreck every number below, so the
+    # numbers only use the fixes the filter kept. the ones it threw out get listed here
+    used = res['gps_used']
+    out_xy, out_t = res['gps_xy'][~used], res['gps_t'][~used]
+    for k in range(min(len(out_t), 5)):
+        d = float(np.hypot(*(out_xy[k] - interp_xy([out_t[k]], t, xy)[0])))
+        print(f"   gated fix at t={out_t[k] - t[0]:.1f} s: map x={out_xy[k][0]:.1f} y={out_xy[k][1]:.1f}, "
+              f"{d:.1f} m from the filter")
+    if used.sum() < 2:
+        print('almost every fix was gated out, nothing more to check')
+        return
+    g_xy, g_t = res['gps_xy'][used], res['gps_t'][used]
     f_at_g = interp_xy(g_t, t, xy)
     o_at_g = interp_xy(g_t, t, res['odom_xy'])
     print("\nrms distance to the gps fixes (m):")
