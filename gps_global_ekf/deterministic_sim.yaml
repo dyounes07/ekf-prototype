@@ -1,0 +1,47 @@
+
+gps_reference_custom:
+  ros__parameters:
+
+    use_sim_time: true
+
+    reference_configured: true
+
+    latitude_origin: 0.0
+    longitude_origin: 0.0
+
+    world_heading: 0.0
+
+    map_origin_x: 19.02
+    map_origin_y: -5.24
+    map_origin_yaw: -1.5707963267948966
+
+    antenna_x: 0.102
+    antenna_y: 0.027
+
+    heading_offset: 0.0
+
+    max_heading_age: 0.1
+    buffer_delay: 0.1
+
+    gps_frame: gps_link
+    imu_frame: imu_link
+
+    output_frame: odom
+
+
+global_ekf_custom:
+  ros__parameters:
+
+    use_sim_time: true
+
+    gps_covariance_scale: 0.001
+
+    enable_imu_heading: true
+    heading_std: 0.05
+    heading_interval: 0.1
+    heading_offset: 0.0
+
+    buffer_delay: 0.3
+
+    velocity_variance_floor: 0.01
+    angular_variance_floor: 0.0001
