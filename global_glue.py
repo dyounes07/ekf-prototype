@@ -45,12 +45,38 @@ def latlon_to_map(lat, lon, e0, n0, yaw_enu, zone=None):
     return utm_to_map(e, n, e0, n0, yaw_enu)
 
 
+def pick_zone(lat, lon, e0, n0, yaw_enu):
+    """which utm zone the datum was made in. we aren't told, so try the fix's own
+    zone and the two next to it and keep the one that lands the fix closest to the
+    map origin. near a zone edge the fix can be in the next zone over, and using that
+    one would put us hundreds of km off"""
+    import utm
+    z0 = utm.from_latlon(lat, lon)[2]
+    best = None
+    for z in {(z0 - 2) % 60 + 1, z0, z0 % 60 + 1}:
+        x, y = latlon_to_map(lat, lon, e0, n0, yaw_enu, z)
+        d = float(np.hypot(x, y))
+        if best is None or d < best[0]:
+            best = (d, z)
+    return best[1]
+
+
 def std_from_cov(position_covariance, default_std=5.0, min_std=0.5):
     """gps std in meters from the covariance on a NavSatFix (3x3, row by row).
     if the covariance is missing or zero we use default_std. a zero covariance
     would mean trust gps completely, which is the jitter problem gps_cov_relay.py
     warns about, so there's a minimum too"""
     var = 0.5 * (position_covariance[0] + position_covariance[4])
+    if not np.isfinite(var) or var <= 0:
+        return default_std
+    return max(float(np.sqrt(var)), min_std)
+
+
+def std_from_pose_cov(pose_covariance, default_std=5.0, min_std=0.5):
+    """same as std_from_cov but for an Odometry message (what navsat_transform
+    publishes on /odometry/gps). the pose covariance is 6x6 row by row, so x is
+    index 0 and y is index 7. same zero covariance rule and same minimum"""
+    var = 0.5 * (pose_covariance[0] + pose_covariance[7])
     if not np.isfinite(var) or var <= 0:
         return default_std
     return max(float(np.sqrt(var)), min_std)
@@ -66,8 +92,12 @@ class GlobalRunner:
     """
 
     def __init__(self, Q, P0_yaw=0.5, R_v=0.05, R_w=0.05, max_dt=1.0,
-                 init_pos_std=5.0):
+                 init_pos_std=5.0, w_from_pose=True):
         self.Q = np.asarray(Q)
+        # the w in /odometry/local does not match its own yaw (see gps1 bag), so by
+        # default we get w from how much the odom yaw changed between messages
+        self.w_from_pose = w_from_pose
+        self.prev_odom = None           # (t, yaw) of the last odom message
         self.P0_yaw = P0_yaw            # how unsure we are about the map yaw at the start
         self.R2 = np.diag([R_v ** 2, R_w ** 2])
         self.max_dt = max_dt
@@ -90,6 +120,11 @@ class GlobalRunner:
 
     def handle_odom(self, t, x, y, yaw, v, w):
         self.odom_T_base = np.array([x, y, yaw])
+        prev = self.prev_odom
+        self.prev_odom = (t, yaw)
+        if self.w_from_pose and prev is not None and t > prev[0]:
+            d = (yaw - prev[1] + np.pi) % (2 * np.pi) - np.pi
+            w = d / (t - prev[0])
         if self.g is None:
             # start with map the same as odom (gps_static_transform puts the map
             # origin at the datum with x along the starting heading), but say we're
